@@ -166,8 +166,9 @@ class AutomationScheduler:
             result_text = f"Error: {exc}"
 
         elapsed_ms = round((time.time() - started) * 1000.0, 2)
-        record = {
-            "timestamp": time.time(),
+        run_ts = time.time()
+        record: dict[str, Any] = {
+            "timestamp": run_ts,
             "status": status,
             "elapsed_ms": elapsed_ms,
             "result": result_text[:400],
@@ -175,7 +176,7 @@ class AutomationScheduler:
         with self._lock:
             live = self._items.get(automation_id)
             if live:
-                live.last_run_at = record["timestamp"]
+                live.last_run_at = run_ts
                 live.last_status = status
                 live.last_result = result_text
                 live.run_count += 1

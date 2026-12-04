@@ -241,6 +241,31 @@ class CreedEngine:
         self.planner = PlanningEngine(tools=self.tools)
         self._pending_approval_waiters: Dict[str, asyncio.Future[Any]] = {}
 
+        # Optional V3–V7 subsystems attached by core.router.build_creed_engine
+        self.v4_store: Any = None
+        self.projects: Any = None
+        self.memory_v2: Any = None
+        self.notifications: Any = None
+        self.event_store: Any = None
+        self.research: Any = None
+        self.clipboard: Any = None
+        self.workflows_v2: Any = None
+        self.models_v2: Any = None
+        self.work_manager: Any = None
+        self.context_assembler: Any = None
+        self.unified_search: Any = None
+        self.app_profiles: Any = None
+        self.backup_manager: Any = None
+        self.study_assistant: Any = None
+        self.permissions_manager: Any = None
+        self.keychain: Any = None
+        self.calendar_email_bridge: Any = None
+        self.mlx_orchestrator: Any = None
+        self.benchmark_suite: Any = None
+        self.agent_coordinator: Any = None
+        self.capability_registry: Any = None
+        self.scheduler: Any = None
+
         self.activity_log: deque[Dict[str, Any]] = deque(maxlen=50)
         self.tool_history: deque[Dict[str, Any]] = deque(maxlen=30)
         self.installed_model_names: List[str] = []
@@ -970,6 +995,18 @@ class CreedEngine:
         local_providers, cloud_providers, active_pname, active_ptier, active_ptools = (
             self._get_provider_catalog()
         )
+        complexity_override = None
+        if not selected_model and not selected_provider:
+            from intelligence.complexity_analyzer import analyze_complexity_async
+
+            ca = await analyze_complexity_async(
+                text,
+                installed_models=self.installed_model_names,
+                endpoint=getattr(self.ai, "endpoint", None),
+                mode=mode,
+            )
+            complexity_override = ca.tier
+
         route = self.model_router.route(
             text,
             self.installed_model_names,
@@ -985,6 +1022,7 @@ class CreedEngine:
             active_provider=active_pname,
             active_provider_tier=active_ptier,
             active_provider_supports_tools=active_ptools,
+            complexity_tier_override=complexity_override,
         )
 
         # Tool scoping (filter irrelevant domains to cut Ollama prompt-eval latency)

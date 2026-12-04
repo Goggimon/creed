@@ -20,7 +20,12 @@ from core.app_profiles import AppProfileManager, CapabilityRegistryV6
 from core.backup_manager import BackupManager
 from core.event_bus import EventBus
 from core.events_v6 import EventStore
-from core.intelligence_v5 import ContextAssembler, REASONING_PROFILES, UnifiedSearchEngine, get_reasoning_profile
+from core.intelligence_v5 import (
+    REASONING_PROFILES,
+    ContextAssembler,
+    UnifiedSearchEngine,
+    get_reasoning_profile,
+)
 from core.memory_v2 import MemoryV2Manager
 from core.models_v2 import ModelRegistryV2
 from core.notifications import NotificationCenter

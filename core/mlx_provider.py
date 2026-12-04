@@ -10,7 +10,7 @@ import platform
 import resource
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncGenerator, Optional
@@ -132,7 +132,7 @@ class MLXProvider(BaseAIProvider):
         self._loaded_model_id = None
         gc.collect()
         try:
-            import mlx.core as mx  # type: ignore
+            import mlx.core as mx
 
             if hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
                 mx.metal.clear_cache()
@@ -160,7 +160,7 @@ class MLXProvider(BaseAIProvider):
         if self._loaded_model is not None:
             self.unload_model()
 
-        import mlx_lm  # type: ignore
+        import mlx_lm
 
         t0 = time.perf_counter()
         model, tokenizer = mlx_lm.load(target_model)
@@ -187,7 +187,7 @@ class MLXProvider(BaseAIProvider):
         target = model_override or self.model
         await asyncio.to_thread(self._ensure_loaded, target)
 
-        import mlx_lm  # type: ignore
+        import mlx_lm
 
         tokenizer = self._loaded_tokenizer
         if hasattr(tokenizer, "apply_chat_template"):

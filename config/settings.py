@@ -1,14 +1,20 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
-
-try:
-    from dotenv import load_dotenv
-except ImportError:  # pragma: no cover - graceful fallback outside virtualenv
-    def load_dotenv(*_args, **_kwargs):
-        return False
+from typing import Any
 
 from version import VERSION
+
+load_dotenv: Any
+try:
+    from dotenv import load_dotenv as _dotenv_load
+
+    load_dotenv = _dotenv_load
+except ImportError:  # pragma: no cover - graceful fallback outside virtualenv
+    def _noop_load_dotenv(*_args: Any, **_kwargs: Any) -> bool:
+        return False
+
+    load_dotenv = _noop_load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -30,8 +36,16 @@ class CreedConfig:
     plugins_dir: str = os.getenv("CREED_PLUGINS_DIR", str(BASE_DIR / "plugins"))
     trusted_plugins: str = os.getenv("CREED_TRUSTED_PLUGINS", "")
 
-    # LLM (Local Ollama — Dual-Speed Routing)
+    # LLM (Local Ollama — Complexity-Based Dynamic Model Switching)
     ollama_model: str = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
+    complexity_model: str = os.getenv("CREED_COMPLEXITY_MODEL", "qwen2.5:0.5b")
+    use_llm_complexity_analyzer: bool = (
+        os.getenv("CREED_USE_LLM_COMPLEXITY_ANALYZER", "true").lower() == "true"
+    )
+    light_model: str = os.getenv("CREED_LIGHT_MODEL", "qwen2.5:3b")
+    standard_model: str = os.getenv("CREED_STANDARD_MODEL", "qwen2.5:7b")
+    coding_model: str = os.getenv("CREED_CODING_MODEL", "qwen2.5-coder:7b")
+    heavy_model: str = os.getenv("CREED_HEAVY_MODEL", "qwen2.5:14b")
     fast_model: str = os.getenv("CREED_FAST_MODEL", "qwen2.5:3b")
     reasoning_model: str = os.getenv("CREED_REASONING_MODEL", "qwen3:8b")
     jee_tutor_model: str = os.getenv("JEE_TUTOR_MODEL", "qwen3:8b")

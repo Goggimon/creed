@@ -573,6 +573,7 @@ class TestV15AgentCore(unittest.TestCase):
         if gui_dir not in sys.path:
             sys.path.insert(0, gui_dir)
         from PySide6.QtWidgets import QApplication
+
         from gui.components.tasks_tab import TasksTab
 
         app = QApplication.instance() or QApplication([])

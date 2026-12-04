@@ -9,7 +9,7 @@ import os
 
 from components.input_bar import InputBar
 from components.radial_hub import RadialHubWidget
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,

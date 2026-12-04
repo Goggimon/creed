@@ -16,7 +16,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-
 KEYCHAIN_SERVICE = "com.creed.assistant"
 
 

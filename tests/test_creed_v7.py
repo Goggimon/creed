@@ -207,6 +207,47 @@ class TestCreedV7Platform(unittest.TestCase):
             self.assertIn(state, INTELLIGENCE_STATES)
             self.assertEqual(len(INTELLIGENCE_STATES[state]), 5)
 
+    def test_v7_complexity_analyzer_dynamic_model_switching(self):
+        from intelligence.complexity_analyzer import (
+            analyze_complexity_async,
+            analyze_prompt_complexity,
+            select_model_for_complexity,
+        )
+        from intelligence.model_router import ModelRouter
+
+        installed = ["qwen2.5:0.5b", "qwen2.5:3b", "qwen2.5:7b", "qwen2.5-coder:7b", "qwen2.5:14b"]
+
+        # Light conceptual question -> LIGHT -> light model & no tool schema bloat
+        light = analyze_prompt_complexity("Explain Pythagoras")
+        self.assertEqual(light.tier, "LIGHT")
+        self.assertFalse(light.needs_tools)
+        self.assertEqual(select_model_for_complexity(light.tier, installed, "qwen2.5:7b"), "qwen2.5:3b")
+        # If only 7b & 14b are installed, LIGHT picks 7b cleanly
+        self.assertEqual(select_model_for_complexity("LIGHT", ["qwen2.5:7b", "qwen2.5:14b"], "qwen2.5:14b"), "qwen2.5:7b")
+
+        # Heavy coding + audit -> HEAVY -> 14b
+        heavy = analyze_prompt_complexity("Build me a full-stack student planner app and audit the architecture")
+        self.assertEqual(heavy.tier, "HEAVY")
+        self.assertEqual(select_model_for_complexity(heavy.tier, installed, "qwen2.5:7b"), "qwen2.5:14b")
+
+        # Coding task -> CODING -> coder model
+        coding = analyze_prompt_complexity("Debug this Python function throwing KeyError")
+        self.assertEqual(coding.tier, "CODING")
+        self.assertEqual(select_model_for_complexity(coding.tier, installed, "qwen2.5:7b"), "qwen2.5-coder:7b")
+
+        # End-to-end ModelRouter selects different models automatically
+        mr = ModelRouter()
+        r_light = mr.route("Explain Pythagoras", ["qwen2.5:7b", "qwen2.5:14b"], "qwen2.5:7b")
+        r_heavy = mr.route("Build me this app and audit it", ["qwen2.5:7b", "qwen2.5:14b"], "qwen2.5:7b")
+        self.assertEqual(r_light.model, "qwen2.5:7b")
+        self.assertFalse(r_light.needs_tools)
+        self.assertEqual(r_heavy.model, "qwen2.5:14b")
+
+        # Async analyzer falls back gracefully when judge model isn't installed
+        fallback_res = asyncio.run(analyze_complexity_async("Explain Pythagoras", installed_models=["qwen2.5:7b"]))
+        self.assertEqual(fallback_res.tier, "LIGHT")
+        self.assertEqual(fallback_res.analyzer_source, "heuristic")
+
     def test_v7_adaptive_font_scaling_helper(self):
         import re
 

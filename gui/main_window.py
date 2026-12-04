@@ -32,8 +32,25 @@ from components.v7_views import (
     RoutinesView,
     StudyAssistantPanel,
 )
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPixmap, QRadialGradient, QShortcut
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPoint,
+    QPropertyAnimation,
+    QRect,
+    Qt,
+    QThread,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+    QRadialGradient,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,

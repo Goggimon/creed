@@ -738,7 +738,7 @@ def create_app(engine_factory: Optional[Callable[[], Any]] = None) -> FastAPI:
         }
 
         staged_env: dict[str, str] = {}
-        staged_cfg: dict[str, object] = {}
+        staged_cfg: dict[str, Any] = {}
 
         for key, env_key in mapping.items():
             if key not in payload:
@@ -1058,7 +1058,7 @@ def create_app(engine_factory: Optional[Callable[[], Any]] = None) -> FastAPI:
         if wf is None:
             raise HTTPException(status_code=503, detail="Workflow V2 engine unavailable.")
         try:
-            cloned = wf.duplicate_workflow(workflow_id, str(payload.get("new_name") or "")) 
+            cloned = wf.duplicate_workflow(workflow_id, str(payload.get("new_name") or ""))
             return {"status": "ok", "workflow": cloned}
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))

@@ -1,30 +1,30 @@
 {
   "final_result": "PASS WITH LIVE CHECKS PENDING",
-  "peak_rss_mb": 737.33,
+  "peak_rss_mb": 41.2,
   "environment": {
-    "timestamp": "2026-12-04 18:47:51",
-    "python_executable": "/Users/kartiknarain/Documents/Apps/creed/.venv/bin/python",
-    "python_version": "3.12.16",
-    "in_virtualenv": true,
+    "timestamp": "2026-12-04 19:03:35",
+    "python_executable": "/Library/Developer/CommandLineTools/usr/bin/python3",
+    "python_version": "3.9.6",
+    "in_virtualenv": false,
     "platform": "macOS-27.2.1-arm64-arm-64bit",
-    "sqlite_version": "3.53.1",
+    "sqlite_version": "3.54.0",
     "dependencies": {
-      "fastapi": true,
-      "uvicorn": true,
-      "httpx": true,
-      "pydantic": true,
-      "PySide6": true,
-      "dotenv": true,
-      "groq": true
+      "fastapi": false,
+      "uvicorn": false,
+      "httpx": false,
+      "pydantic": false,
+      "PySide6": false,
+      "dotenv": false,
+      "groq": false
     },
-    "ollama_status": "PASS",
-    "ollama_detail": "Listening on 127.0.0.1:11434",
-    "display_env": "macOS-Cocoa"
+    "ollama_status": "NOT AVAILABLE",
+    "ollama_detail": "Unavailable (PermissionError)",
+    "display_env": "offscreen"
   },
   "categories": {
     "compilation": {
       "status": "PASS",
-      "duration_ms": 21.88,
+      "duration_ms": 26.12,
       "packages": [
         "core",
         "api",
@@ -39,11 +39,11 @@
     },
     "unit_suite": {
       "status": "PASS",
-      "tests_run": 149,
+      "tests_run": 150,
       "failures": 0,
       "errors": 0,
-      "skipped": 0,
-      "duration_ms": 3343.78,
+      "skipped": 20,
+      "duration_ms": 2530.98,
       "failure_details": []
     },
     "agent_integration": {
@@ -52,7 +52,7 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "duration_ms": 27.96,
+      "duration_ms": 35.32,
       "failure_details": []
     },
     "runtime_caching": {
@@ -61,7 +61,7 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "duration_ms": 0.54,
+      "duration_ms": 0.57,
       "failure_details": []
     },
     "security": {
@@ -70,7 +70,7 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "duration_ms": 18.18,
+      "duration_ms": 25.18,
       "failure_details": []
     },
     "database": {
@@ -79,7 +79,7 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "duration_ms": 3.91,
+      "duration_ms": 8.13,
       "failure_details": []
     },
     "v3_capabilities": {
@@ -88,7 +88,7 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "duration_ms": 134.87,
+      "duration_ms": 147.45,
       "failure_details": []
     },
     "v4_ecosystem": {
@@ -97,7 +97,7 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "duration_ms": 94.53,
+      "duration_ms": 108.1,
       "failure_details": []
     },
     "v5_v6_platform": {
@@ -106,16 +106,16 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "duration_ms": 30.25,
+      "duration_ms": 51.3,
       "failure_details": []
     },
     "v7_native_student": {
       "status": "PASS",
-      "tests_run": 7,
+      "tests_run": 8,
       "failures": 0,
       "errors": 0,
-      "skipped": 0,
-      "duration_ms": 176.64,
+      "skipped": 1,
+      "duration_ms": 4.36,
       "failure_details": []
     },
     "performance": {
@@ -124,7 +124,7 @@
       "failures": 0,
       "errors": 0,
       "skipped": 0,
-      "duration_ms": 0.93,
+      "duration_ms": 1.35,
       "failure_details": []
     },
     "gui_offscreen": {
@@ -132,10 +132,10 @@
       "tests_run": 1,
       "failures": 0,
       "errors": 0,
-      "skipped": 0,
-      "duration_ms": 41.65,
+      "skipped": 1,
+      "duration_ms": 0.02,
       "failure_details": [],
-      "effective_status": "PASS"
+      "effective_status": "SKIP"
     },
     "live_host_acceptance": {
       "status": "NOT TESTED \u2014 REQUIRES LOCAL MAC USER EXECUTION"

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from config.settings import config
+from intelligence.complexity_analyzer import analyze_prompt_complexity, select_model_for_complexity
 from intelligence.complexity_classifier import ClassificationResult, classify_complexity
 
 ROUTING_REASONS = frozenset(
@@ -71,6 +72,7 @@ class RouteDecision:
     requested_model: str = ""
     provider_unavailable: bool = False
     strategy: str = "STANDARD"  # "FAST" | "STANDARD" | "DEEP" | "RESEARCH" | "EXECUTION" | "RECOVERY"
+    complexity_tier: str = "STANDARD"  # "LIGHT" | "STANDARD" | "CODING" | "HEAVY"
 
 
 class ModelRouter:
@@ -194,8 +196,11 @@ class ModelRouter:
         active_provider: str = "ollama",
         active_provider_tier: str = "local",
         active_provider_supports_tools: bool = True,
+        complexity_tier_override: Optional[str] = None,
     ) -> RouteDecision:
         cls: ClassificationResult = classify_complexity(text, mode=mode)
+        assessment = analyze_prompt_complexity(text, mode=mode)
+        complexity_tier = (complexity_tier_override or assessment.tier).upper()
         privacy_classification = self.classify_privacy(text, privacy_meta)
         is_private = privacy_classification == "private"
 
@@ -211,29 +216,11 @@ class ModelRouter:
             and not allow_private_cloud
         )
 
-        fast_candidates = [
-            config.fast_model,
-            "qwen2.5:3b",
-            "qwen2.5:1.5b",
-            "llama3.2:3b",
-            "qwen2.5-coder:7b",
-            active_model,
-        ]
-        reasoning_candidates = [
-            config.jee_tutor_model if mode == "jee" else config.reasoning_model,
-            config.reasoning_model,
-            config.jee_tutor_model,
-            "qwen3:8b",
-            "deepseek-r1:8b",
-            "qwen2.5-coder:7b",
-            "llama3.1:8b",
-            active_model,
-        ]
-
-        if cls.path == "instant":
-            default_local_model = self._pick_installed(fast_candidates, installed_models, active_model)
-        else:
-            default_local_model = self._pick_installed(reasoning_candidates, installed_models, active_model)
+        # Dynamic complexity-based local model selection (LIGHT -> STANDARD -> CODING -> HEAVY)
+        if cls.path == "instant" and not complexity_tier_override:
+            complexity_tier = "LIGHT"
+        default_local_model = select_model_for_complexity(complexity_tier, installed_models, active_model)
+        effective_needs_tools = cls.needs_tools and (assessment.needs_tools or cls.strategy in ("EXECUTION", "RECOVERY"))
 
         local_name, local_default_model, _ = self._pick_local_provider(
             local_providers,
@@ -428,11 +415,12 @@ class ModelRouter:
             model=resolved_local_model,
             reason=cls.reason,
             classifier_ms=cls.latency_ms,
-            needs_tools=cls.needs_tools,
+            needs_tools=effective_needs_tools,
             allow_background_tools=cls.allow_background_tools,
             provider=local_name,
             tier="local",
             routing_reason="local_default",
             privacy_classification=privacy_classification,
             strategy=cls.strategy,
+            complexity_tier=complexity_tier,
         )

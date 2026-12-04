@@ -514,6 +514,7 @@ class TestCreedFinalVerification(unittest.TestCase):
         if gui_dir not in sys.path:
             sys.path.insert(0, gui_dir)
         from PySide6.QtWidgets import QApplication
+
         from gui.main_window import MainWindow
 
         app = QApplication.instance() or QApplication([])

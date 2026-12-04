@@ -117,7 +117,7 @@ class Module(BaseAIProvider):
             "messages": history,
             "stream": True,
             "keep_alive": "15m",
-            "options": {"num_ctx": 4096},
+            "options": {"num_ctx": 8192 if tools else 4096},
         }
         if tools:
             payload["tools"] = tools
