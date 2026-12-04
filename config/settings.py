@@ -2,7 +2,11 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover - graceful fallback outside virtualenv
+    def load_dotenv(*_args, **_kwargs):
+        return False
 
 from version import VERSION
 
@@ -61,6 +65,16 @@ class CreedConfig:
     piper_model_path: str = os.getenv("PIPER_MODEL_PATH", "")
     macos_tts_voice: str = os.getenv("CREED_MACOS_VOICE", "Samantha")
     macos_tts_rate: int = int(os.getenv("CREED_TTS_RATE", "190"))
+
+    # Autonomy, Concurrency, Reasoning, Privacy, UI & Data Paths (CREED V3–V6)
+    autonomy_mode: str = os.getenv("CREED_AUTONOMY_MODE", "SUPERVISED")
+    default_reasoning_profile: str = os.getenv("CREED_REASONING_PROFILE", "Balanced")
+    local_only_mode: bool = os.getenv("CREED_LOCAL_ONLY", "false").lower() == "true"
+    reduced_motion: bool = os.getenv("CREED_REDUCED_MOTION", "false").lower() == "true"
+    default_workspace: str = os.getenv("CREED_DEFAULT_WORKSPACE", "General")
+    max_concurrent_steps: int = int(os.getenv("CREED_MAX_CONCURRENT_STEPS", "4"))
+    data_dir: str = os.getenv("CREED_DATA_DIR", str(BASE_DIR / "data"))
+    backups_dir: str = os.getenv("CREED_BACKUPS_DIR", str(BASE_DIR / "backups"))
 
     # Multi-system Device Targets & Integrated Apps
     phone_adb_target: str = os.getenv("CREED_PHONE_ADB_TARGET", "")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 class Module:
@@ -160,22 +160,74 @@ class ModelRuntimeMonitor:
 
 
 class SystemMonitor:
-    """Aggregates hardware and runtime adapters into a standardized system-state object."""
+    """Aggregates hardware and runtime adapters with thread-safe TTL caching to prevent poll storms."""
 
     def __init__(
         self,
-        bluetooth: BluetoothAdapter = None,
-        adb: ADBAdapter = None,
-        model_runtime: ModelRuntimeMonitor = None,
+        bluetooth: Optional[BluetoothAdapter] = None,
+        adb: Optional[ADBAdapter] = None,
+        model_runtime: Optional[ModelRuntimeMonitor] = None,
+        hardware_ttl_s: float = 12.0,
+        model_ttl_s: float = 5.0,
     ):
         self.bluetooth = bluetooth or BluetoothAdapter()
         self.adb = adb or ADBAdapter()
         self.model_runtime = model_runtime or ModelRuntimeMonitor()
+        self._hardware_ttl_s = max(0.0, float(hardware_ttl_s))
+        self._model_ttl_s = max(0.0, float(model_ttl_s))
+        self._cache_lock = __import__("threading").Lock()
+        self._hw_ts = 0.0
+        self._hw_cards: Optional[tuple[Dict[str, Any], Dict[str, Any]]] = None
+        self._llm_ts = 0.0
+        self._llm_key: tuple[str, str] = ("", "")
+        self._llm_info: Optional[Dict[str, Any]] = None
 
-    def probe(self, endpoint: str, active_model: str) -> Dict[str, Any]:
-        bt_card = self.bluetooth.get_status()
-        adb_card = self.adb.get_status()
-        llm_info = self.model_runtime.get_status(endpoint, active_model)
+    def invalidate_model_cache(self) -> None:
+        with self._cache_lock:
+            self._llm_ts = 0.0
+            self._llm_info = None
+
+    def invalidate_all(self) -> None:
+        with self._cache_lock:
+            self._hw_ts = 0.0
+            self._hw_cards = None
+            self._llm_ts = 0.0
+            self._llm_info = None
+
+    def probe(self, endpoint: str, active_model: str, force_refresh: bool = False) -> Dict[str, Any]:
+        import time
+
+        now = time.monotonic()
+        with self._cache_lock:
+            hw_valid = (
+                not force_refresh
+                and self._hw_cards is not None
+                and (now - self._hw_ts) < self._hardware_ttl_s
+            )
+            hw_cards = self._hw_cards if hw_valid else None
+            llm_key = (endpoint or "", active_model or "")
+            llm_valid = (
+                not force_refresh
+                and self._llm_info is not None
+                and self._llm_key == llm_key
+                and (now - self._llm_ts) < self._model_ttl_s
+            )
+            llm_info = self._llm_info if llm_valid else None
+
+        if hw_cards is None:
+            hw_cards = (self.bluetooth.get_status(), self.adb.get_status())
+            with self._cache_lock:
+                self._hw_cards = hw_cards
+                self._hw_ts = time.monotonic()
+
+        if llm_info is None:
+            llm_info = self.model_runtime.get_status(endpoint, active_model)
+            with self._cache_lock:
+                self._llm_info = llm_info
+                self._llm_key = llm_key
+                self._llm_ts = time.monotonic()
+
+        bt_card, adb_card = hw_cards
         mac_card = {
             "id": "mac",
             "name": "macOS Host",

@@ -1,6 +1,8 @@
 # gui/components/tabs.py
 
 import json
+
+from components.voice_indicator import VoiceIndicator
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -18,7 +20,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from components.voice_indicator import VoiceIndicator
 
 
 def _make_header(title: str, subtitle: str = "", sys_tag: str = "", accent: str = "#67E8F9") -> QWidget:
@@ -896,6 +897,7 @@ class ModelsTab(QWidget):
 class SettingsTab(QWidget):
     save_requested = Signal(dict)
     restart_gui_requested = Signal()
+    backup_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -905,23 +907,56 @@ class SettingsTab(QWidget):
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
 
-        layout.addWidget(_make_header("Settings", "Environment preferences stored atomically in .env"))
+        top = QHBoxLayout()
+        top.addWidget(
+            _make_header(
+                "System Configuration",
+                "Categorized, searchable settings stored atomically in .env with one-click backup",
+                "CREED / SYS-07 • CONFIG & SAFETY",
+                "#E5484D",
+            )
+        )
+        top.addStretch()
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Filter settings (e.g. autonomy, cloud, voice, workspace)...")
+        self.search_input.setFixedWidth(300)
+        self.search_input.textChanged.connect(self._filter_rows)
+        top.addWidget(self.search_input)
+        layout.addLayout(top)
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setObjectName("chat_area")
         form = QFrame()
         form.setObjectName("panel_card")
         g = QGridLayout(form)
         g.setContentsMargins(14, 14, 14, 14)
         g.setSpacing(10)
 
+        combo_style = (
+            "background-color: #13151A; border: 1px solid #2A2E37; border-radius: 6px; "
+            "padding: 6px 10px; color: #F1F2F4;"
+        )
+
+        self.autonomy_combo = QComboBox()
+        self.autonomy_combo.addItems(["ASSISTED", "SUPERVISED", "RESTRICTED_AUTOMATION"])
+        self.autonomy_combo.setStyleSheet(combo_style)
+
+        self.workspace_combo = QComboBox()
+        self.workspace_combo.addItems(["General", "Research", "Coding", "Documents", "Projects"])
+        self.workspace_combo.setStyleSheet(combo_style)
+
+        self.concurrency_input = QLineEdit("4")
+        self.reduced_motion_check = QCheckBox("Reduce UI transition animations (accessibility / low-overhead)")
+
         self.model_combo = QComboBox()
         self.model_combo.setEditable(True)
-        self.model_combo.setStyleSheet(
-            "background-color: #10151B; border: 1px solid #22303F; border-radius: 6px; padding: 6px 10px; color: #E6EDF2;"
-        )
+        self.model_combo.setStyleSheet(combo_style)
         self.endpoint_input = QLineEdit()
         self.cloud_escalation_check = QCheckBox("Allow automatic cloud complexity escalation (public turns only)")
         self.cloud_privacy_combo = QComboBox()
         self.cloud_privacy_combo.addItems(["local_on_private", "allow_cloud"])
+        self.cloud_privacy_combo.setStyleSheet(combo_style)
         self.cloud_provider_input = QLineEdit()
         self.cloud_model_input = QLineEdit()
         self.voice_input = QLineEdit()
@@ -930,36 +965,48 @@ class SettingsTab(QWidget):
         self.porcupine_status = QLabel("Not configured")
         self.porcupine_status.setObjectName("meta_label")
 
-        rows = [
-            ("Ollama Model", self.model_combo),
-            ("Ollama Endpoint", self.endpoint_input),
-            ("Cloud Escalation", self.cloud_escalation_check),
-            ("Cloud Privacy Mode", self.cloud_privacy_combo),
-            ("Cloud Provider", self.cloud_provider_input),
-            ("Cloud Model", self.cloud_model_input),
-            ("macOS TTS Voice", self.voice_input),
-            ("TTS Rate (WPM)", self.rate_input),
-            ("Phone ADB Target (IP:Port)", self.adb_input),
-            ("Porcupine Wake Key", self.porcupine_status),
+        self._setting_rows = [
+            ("Autonomy & Safety", "Autonomy Mode", self.autonomy_combo),
+            ("Autonomy & Safety", "Max Concurrent Steps (1-8)", self.concurrency_input),
+            ("Workspace & Interface", "Default Workspace", self.workspace_combo),
+            ("Workspace & Interface", "Reduced Motion", self.reduced_motion_check),
+            ("Intelligence & Routing", "Ollama Model", self.model_combo),
+            ("Intelligence & Routing", "Ollama Endpoint", self.endpoint_input),
+            ("Intelligence & Routing", "Cloud Escalation", self.cloud_escalation_check),
+            ("Intelligence & Routing", "Cloud Privacy Mode", self.cloud_privacy_combo),
+            ("Intelligence & Routing", "Cloud Provider", self.cloud_provider_input),
+            ("Intelligence & Routing", "Cloud Model", self.cloud_model_input),
+            ("Voice & Devices", "macOS TTS Voice", self.voice_input),
+            ("Voice & Devices", "TTS Rate (WPM)", self.rate_input),
+            ("Voice & Devices", "Phone ADB Target (IP:Port)", self.adb_input),
+            ("Voice & Devices", "Porcupine Wake Key", self.porcupine_status),
         ]
-        for idx, (label, widget) in enumerate(rows):
-            lbl = QLabel(label)
+        self._row_widgets = []
+        for idx, (category, label, widget) in enumerate(self._setting_rows):
+            lbl = QLabel(f"[{category.upper()}]  {label}")
             lbl.setObjectName("section_header")
             g.addWidget(lbl, idx, 0)
             g.addWidget(widget, idx, 1)
+            self._row_widgets.append((f"{category} {label}".lower(), lbl, widget))
 
-        layout.addWidget(form)
+        scroll.setWidget(form)
+        layout.addWidget(scroll, 1)
 
         btn_row = QHBoxLayout()
         save_btn = QPushButton("SAVE TO .ENV")
         save_btn.setObjectName("primary_btn")
         save_btn.clicked.connect(self._emit_save)
 
+        backup_btn = QPushButton("BACKUP NOW")
+        backup_btn.setObjectName("secondary_btn")
+        backup_btn.clicked.connect(self.backup_requested.emit)
+
         restart_btn = QPushButton("↻ REFRESH / RESTART GUI")
         restart_btn.setObjectName("secondary_btn")
         restart_btn.clicked.connect(self.restart_gui_requested.emit)
 
         btn_row.addWidget(save_btn)
+        btn_row.addWidget(backup_btn)
         btn_row.addWidget(restart_btn)
         btn_row.addStretch()
         layout.addLayout(btn_row)
@@ -967,7 +1014,13 @@ class SettingsTab(QWidget):
         self.status_label = QLabel("Ready.")
         self.status_label.setObjectName("meta_label")
         layout.addWidget(self.status_label)
-        layout.addStretch()
+
+    def _filter_rows(self, text: str):
+        q = (text or "").strip().lower()
+        for key, lbl, widget in self._row_widgets:
+            vis = (not q) or (q in key)
+            lbl.setVisible(vis)
+            widget.setVisible(vis)
 
     def set_save_status(self, message: str, is_error: bool = False):
         self.status_label.setText(message)
@@ -977,6 +1030,18 @@ class SettingsTab(QWidget):
             self.status_label.setStyleSheet("color: #10B981; font-family: 'Menlo', monospace; font-size: 11px;")
 
     def update_data(self, cfg: dict, models: list = None):
+        if not self.autonomy_combo.hasFocus() and not self.autonomy_combo.view().isVisible():
+            idx = self.autonomy_combo.findText(str(cfg.get("autonomy_mode", "SUPERVISED")).upper())
+            if idx >= 0:
+                self.autonomy_combo.setCurrentIndex(idx)
+        if not self.workspace_combo.hasFocus() and not self.workspace_combo.view().isVisible():
+            idx = self.workspace_combo.findText(str(cfg.get("default_workspace", "General")))
+            if idx >= 0:
+                self.workspace_combo.setCurrentIndex(idx)
+        if not self.concurrency_input.hasFocus():
+            self.concurrency_input.setText(str(cfg.get("max_concurrent_steps", 4)))
+        if not self.reduced_motion_check.hasFocus():
+            self.reduced_motion_check.setChecked(bool(cfg.get("reduced_motion", False)))
         if not self.model_combo.hasFocus() and not self.model_combo.view().isVisible():
             model_names = [m.get("name", "") for m in (models or []) if m.get("name")]
             active = cfg.get("ollama_model", "")
@@ -1015,6 +1080,10 @@ class SettingsTab(QWidget):
         self.status_label.setStyleSheet("")
         self.save_requested.emit(
             {
+                "autonomy_mode": self.autonomy_combo.currentText().strip(),
+                "default_workspace": self.workspace_combo.currentText().strip(),
+                "max_concurrent_steps": self.concurrency_input.text().strip(),
+                "reduced_motion": self.reduced_motion_check.isChecked(),
                 "ollama_model": self.model_combo.currentText().strip(),
                 "ollama_endpoint": self.endpoint_input.text().strip(),
                 "allow_cloud_escalation": self.cloud_escalation_check.isChecked(),

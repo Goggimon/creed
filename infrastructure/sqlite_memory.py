@@ -17,10 +17,33 @@ class SQLiteMemoryRepository:
         self.db_path = db_path
         self.lock = lock
         self.migrator = migrator or SQLiteMigrator(db_path)
+        self._conn: sqlite3.Connection | None = None
 
     def _connect(self) -> sqlite3.Connection:
+        # Caller holds self.lock. Reuse a single persistent WAL connection to eliminate
+        # per-query sqlite3.connect() overhead and unclosed connection leaks.
+        if self._conn is not None:
+            try:
+                self._conn.execute("SELECT 1")
+                return self._conn
+            except sqlite3.Error:
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    pass
+                self._conn = None
+
         conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA cache_size=-8000")
+            conn.execute("PRAGMA busy_timeout=30000")
+        except sqlite3.Error:
+            pass
+        self._conn = conn
         return conn
 
     def initialize(self) -> None:
@@ -34,14 +57,25 @@ class SQLiteMemoryRepository:
 
     def close(self) -> None:
         with self.lock:
-            try:
-                conn = self._connect()
+            if self._conn is not None:
                 try:
-                    conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
-                finally:
-                    conn.close()
-            except sqlite3.Error:
-                pass
+                    self._conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                except sqlite3.Error:
+                    pass
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    pass
+                self._conn = None
+            else:
+                try:
+                    conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
+                    try:
+                        conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                    finally:
+                        conn.close()
+                except sqlite3.Error:
+                    pass
 
     def count_notes_and_reminders(self) -> tuple[int, int]:
         with self.lock:

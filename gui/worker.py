@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+
 import aiohttp
 from PySide6.QtCore import QThread, Signal
 
@@ -16,6 +17,7 @@ class WebSocketWorker(QThread):
     disconnected_signal = Signal()
     task_update_received = Signal(dict)
     route_update_received = Signal(dict)
+    approval_required_received = Signal(dict)
 
     def __init__(self, url="ws://127.0.0.1:8000/ws"):
         super().__init__()
@@ -87,6 +89,8 @@ class WebSocketWorker(QThread):
                                     self.task_update_received.emit(data.get("payload") or {})
                                 elif msg_type == "route_update":
                                     self.route_update_received.emit(data.get("payload") or {})
+                                elif msg_type == "approval_required":
+                                    self.approval_required_received.emit(data.get("payload") or {})
                             elif msg.type in (
                                 aiohttp.WSMsgType.CLOSED,
                                 aiohttp.WSMsgType.ERROR,

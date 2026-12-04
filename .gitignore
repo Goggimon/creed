@@ -5,11 +5,16 @@ __pycache__/
 *.save
 *.save.*
 *.db
+*.db-wal
+*.db-shm
 *.db.bak.*
 *.sqlite
 *.log
 logs/
+data/
+backups/
 data.json
+plugins/plugins_trust.json
 .DS_Store
 .changelog_state
 .env

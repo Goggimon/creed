@@ -155,6 +155,7 @@ class TestTranche45ControlsAndHygiene(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(_HAS_FASTAPI, "FastAPI TestClient required")
     def test_4_settings_atomic_persistence_validation_and_rollback(self):
         import api.server as srv
+        from core.event_bus import EventBus
 
         orig_base = srv.BASE_DIR
         orig_cfg = (
@@ -162,8 +163,15 @@ class TestTranche45ControlsAndHygiene(unittest.IsolatedAsyncioTestCase):
             config.allow_cloud_escalation,
             config.cloud_privacy_mode,
             config.cloud_model,
-            srv.engine.ai.model,
         )
+        test_eng = CreedEngine(
+            ai_provider=MockLLMProvider(model="qwen2.5:7b"),
+            memory=MemoryModule(threading.Lock(), repository=InMemoryMemoryRepository(), legacy_json="__none__.json"),
+            tools=ToolRegistry(),
+            event_bus_instance=EventBus(),
+        )
+        test_app = srv.create_app(engine_factory=lambda: test_eng)
+
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             env_file = tmp_path / ".env"
@@ -173,40 +181,40 @@ class TestTranche45ControlsAndHygiene(unittest.IsolatedAsyncioTestCase):
             )
             srv.BASE_DIR = tmp_path
             try:
-                client = TestClient(srv.app)
-
-                # Valid update preserves unrelated keys/comments and updates live config
-                r_ok = client.post(
-                    "/api/settings",
-                    json={
-                        "ollama_model": "qwen3:8b",
-                        "allow_cloud_escalation": True,
-                        "cloud_privacy_mode": "local_on_private",
-                        "cloud_model": "llama-3.3-70b-versatile",
-                    },
-                )
-                self.assertEqual(r_ok.status_code, 200)
-                self.assertTrue(config.allow_cloud_escalation)
-                self.assertEqual(config.ollama_model, "qwen3:8b")
-                written = env_file.read_text(encoding="utf-8")
-                self.assertIn("# Keep this comment", written)
-                self.assertIn("GROQ_API_KEY=gsk_keep_me", written)
-                self.assertIn("CREED_ALLOW_CLOUD_ESCALATION=true", written)
-
-                # Invalid payload returns 422 and leaves config untouched
-                r_bad = client.post("/api/settings", json={"cloud_privacy_mode": "invalid_mode"})
-                self.assertEqual(r_bad.status_code, 422)
-                self.assertEqual(config.cloud_privacy_mode, "local_on_private")
-
-                # Failed write returns 500 and must NOT mutate live config
-                with patch.object(srv, "_write_env_atomic", side_effect=OSError("disk full")):
-                    r_fail = client.post(
+                with TestClient(test_app) as client:
+                    # Valid update preserves unrelated keys/comments and updates live config
+                    r_ok = client.post(
                         "/api/settings",
-                        json={"allow_cloud_escalation": False, "ollama_model": "should_not_apply"},
+                        json={
+                            "ollama_model": "qwen3:8b",
+                            "allow_cloud_escalation": True,
+                            "cloud_privacy_mode": "local_on_private",
+                            "cloud_model": "llama-3.3-70b-versatile",
+                        },
                     )
-                self.assertEqual(r_fail.status_code, 500)
-                self.assertTrue(config.allow_cloud_escalation)
-                self.assertEqual(config.ollama_model, "qwen3:8b")
+                    self.assertEqual(r_ok.status_code, 200)
+                    self.assertTrue(config.allow_cloud_escalation)
+                    self.assertEqual(config.ollama_model, "qwen3:8b")
+                    self.assertEqual(test_eng.ai.model, "qwen3:8b")
+                    written = env_file.read_text(encoding="utf-8")
+                    self.assertIn("# Keep this comment", written)
+                    self.assertIn("GROQ_API_KEY=gsk_keep_me", written)
+                    self.assertIn("CREED_ALLOW_CLOUD_ESCALATION=true", written)
+
+                    # Invalid payload returns 422 and leaves config untouched
+                    r_bad = client.post("/api/settings", json={"cloud_privacy_mode": "invalid_mode"})
+                    self.assertEqual(r_bad.status_code, 422)
+                    self.assertEqual(config.cloud_privacy_mode, "local_on_private")
+
+                    # Failed write returns 500 and must NOT mutate live config
+                    with patch.object(srv, "_write_env_atomic", side_effect=OSError("disk full")):
+                        r_fail = client.post(
+                            "/api/settings",
+                            json={"allow_cloud_escalation": False, "ollama_model": "should_not_apply"},
+                        )
+                    self.assertEqual(r_fail.status_code, 500)
+                    self.assertTrue(config.allow_cloud_escalation)
+                    self.assertEqual(config.ollama_model, "qwen3:8b")
             finally:
                 srv.BASE_DIR = orig_base
                 (
@@ -214,7 +222,6 @@ class TestTranche45ControlsAndHygiene(unittest.IsolatedAsyncioTestCase):
                     config.allow_cloud_escalation,
                     config.cloud_privacy_mode,
                     config.cloud_model,
-                    srv.engine.ai.model,
                 ) = orig_cfg
 
     @unittest.skipUnless(_HAS_PYSIDE6, "PySide6 required for GUI test")

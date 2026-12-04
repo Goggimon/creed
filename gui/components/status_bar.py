@@ -1,45 +1,65 @@
 # gui/components/status_bar.py
 
 import math
+
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 STATE_COLORS = {
-    "Idle": "#38BDF8",
-    "Listening": "#34D399",
-    "Recording": "#FB923C",
-    "Processing": "#A78BFA",
-    "Speaking": "#2DD4BF",
+    "Idle": "#9CA3AF",
+    "Listening": "#10B981",
+    "Recording": "#EF4444",
+    "Thinking": "#EF4444",
+    "Processing": "#EF4444",
+    "Planning": "#F59E0B",
+    "Executing": "#EF4444",
+    "Awaiting Approval": "#F59E0B",
+    "Verifying": "#10B981",
+    "Completed": "#10B981",
+    "Speaking": "#E5E7EB",
     "Retrying Connection": "#F59E0B",
-    "Error": "#F87171",
-    "Stopped": "#FBBF24",
+    "Error": "#EF4444",
+    "Stopped": "#9CA3AF",
 }
 
 
 class NeuralLinkBar(QWidget):
-    """Smooth 30fps pill visualizer matching the active system state color."""
+    """Adaptive pill visualizer matching the active state color; pauses when hidden."""
 
     def __init__(self):
         super().__init__()
         self.setFixedHeight(26)
         self._phase = 0.0
         self._active = False
-        self._color = QColor("#6EA8FE")
+        self._color = QColor("#DC2626")
         self._amp_smooth = 0.25
         self._timer = QTimer(self)
-        self._timer.setInterval(33)
+        self._timer.setInterval(110)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
 
-    def set_active(self, active: bool, color: str = "#6EA8FE"):
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self._timer.isActive():
+            self._timer.stop()
+
+    def set_active(self, active: bool, color: str = "#DC2626"):
         self._active = active
         self._color = QColor(color)
+        target_ms = 33 if active else 110
+        if self._timer.interval() != target_ms:
+            self._timer.setInterval(target_ms)
 
     def _tick(self):
-        target_amp = 1.0 if self._active else 0.35
-        self._amp_smooth += (target_amp - self._amp_smooth) * 0.14
-        step = 0.18 if self._active else 0.055
+        target_amp = 1.0 if self._active else 0.30
+        self._amp_smooth += (target_amp - self._amp_smooth) * 0.16
+        step = 0.18 if self._active else 0.06
         self._phase = (self._phase + step) % (2 * math.pi)
         self.update()
 
@@ -62,7 +82,7 @@ class NeuralLinkBar(QWidget):
                 x = i * spacing + 2.0
                 y = self.height() - bh - 2.0
                 c = QColor(self._color)
-                c.setAlpha(int(105 + 115 * self._amp_smooth))
+                c.setAlpha(int(95 + 125 * self._amp_smooth))
                 painter.setBrush(c)
                 painter.drawRoundedRect(QRectF(x, y, bar_w, bh), 1.5, 1.5)
         finally:
@@ -93,11 +113,10 @@ class StatusBar(QFrame):
         status_row.addStretch()
         layout.addLayout(status_row)
 
-        # Explicit Uvicorn & Ollama health rows
         self.uvicorn_label = QLabel("Uvicorn   ● Checking")
-        self.uvicorn_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #8E95A2;")
+        self.uvicorn_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #8B929F;")
         self.ollama_label = QLabel("Ollama    ● Checking")
-        self.ollama_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #8E95A2;")
+        self.ollama_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #8B929F;")
         layout.addWidget(self.uvicorn_label)
         layout.addWidget(self.ollama_label)
 
@@ -120,36 +139,37 @@ class StatusBar(QFrame):
         self.set_status("Idle")
 
     def set_status(self, state: str):
-        color = STATE_COLORS.get(state, "#8E95A2")
+        color = STATE_COLORS.get(state, "#8B929F")
         self.system_state.setText(state)
         self.system_state.setStyleSheet(
             f"color: {color}; font-family: 'SF Mono', monospace; font-size: 12px; font-weight: 600;"
         )
         self.status_dot.setStyleSheet(f"background-color: {color}; border-radius: 4px;")
         self.neural_bar.set_active(
-            state in ("Listening", "Recording", "Processing", "Speaking"), color=color
+            state in ("Listening", "Recording", "Thinking", "Processing", "Executing", "Speaking"),
+            color=color,
         )
         if state == "Retrying Connection":
             self.set_services_offline()
 
     def set_services_offline(self):
         self.uvicorn_label.setText("Uvicorn   ● Offline")
-        self.uvicorn_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #F87171;")
+        self.uvicorn_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #EF4444;")
         self.ollama_label.setText("Ollama    ● Unknown")
-        self.ollama_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #FBBF24;")
+        self.ollama_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #F59E0B;")
 
     def update_snapshot(self, snapshot: dict):
         self.uvicorn_label.setText("Uvicorn   ● Online")
-        self.uvicorn_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #34D399;")
+        self.uvicorn_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #10B981;")
 
         ollama_ok = snapshot.get("ollama_online", False)
         ollama_detail = snapshot.get("ollama_detail", "")
         if ollama_ok:
             self.ollama_label.setText("Ollama    ● Online")
-            self.ollama_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #34D399;")
+            self.ollama_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #10B981;")
         else:
             self.ollama_label.setText(f"Ollama    ● Offline ({ollama_detail or 'not running'})")
-            self.ollama_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #F87171;")
+            self.ollama_label.setStyleSheet("font-family: 'SF Mono', monospace; font-size: 10.5px; color: #EF4444;")
 
         model = snapshot.get("model", "unknown")
         self.model_label.setText(f"Model: {model}")

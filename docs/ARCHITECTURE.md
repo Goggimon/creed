@@ -123,3 +123,31 @@ CREED's architecture is evaluated against six concrete capabilities:
   - `.venv/bin/python -m unittest discover -s tests -v` (Python `3.12.16` local environment): **87/87 passed** (`0` failed, `0` skipped).
   - All Tranche 4.5-introduced `ruff` and `mypy` issues resolved without `type: ignore`; pre-existing `core/`/`api/`/`modules/`/`gui/` findings deferred to Tranche 4.6.
   - `runcreed.py` verified locally on macOS (backend startup, UI connection, clean shutdown with zero orphaned `uvicorn` processes).
+
+## 9. Tranche 4.6 — Final Engineering Hardening
+
+- **FastAPI Application Lifecycle & Engine Ownership (`api/server.py`):**
+  - `create_app(engine_factory=None) -> FastAPI` constructs an isolated FastAPI application without initializing `CreedEngine`, SQLite connections, STT/wake threads, plugins, or background `asyncio.Task` objects at import time. Module-level `app = create_app()` is exported for ASGI servers (`uvicorn`).
+  - `app.state.engine` is the sole canonical runtime engine owner. During FastAPI `lifespan` startup, `engine_factory()` (or `build_creed_engine(event_bus=app_bus)`) is called once, `eng.initialize(loop)` runs, and `app.state.engine` is populated.
+  - Requests arriving outside an active lifespan (when `app.state.engine is None`) receive `HTTP 503` (`"CREED engine unavailable."`) from `_get_engine()`; `/ws` closes with WebSocket code `1013`.
+- **Per-App `EventBus` Isolation (`api/server.py`, `core/engine.py`, `core/router.py`, `core/tasks.py`, `modules/tts.py`):**
+  - Each `create_app()` instance owns its own `EventBus`, `ConnectionManager`, and `active_ws_tasks` set, subscribing 11 WebSocket broadcast forwarders (`status_change`, `llm_token`, `llm_done`, `speech_transcribed`, `error`, `activity`, `tool_event`, `node_pulse`, `voice_level`, `task_update`, `route_update`) strictly for that app's lifespan.
+  - `build_creed_engine(event_bus=app_bus)` wires the scoped `EventBus` into `CreedEngine`, `TTSModule`, `STTEngine`, `WakeWordDetector`, `TaskOrchestrator`, `TaskRunner`, and `ApprovalManager`. Multiple concurrent `create_app()` instances do not cross-forward events or share mutable runtime state. (Standalone non-API consumers still default to `core.event_bus.event_bus` when no instance is injected.)
+- **Shutdown & Cleanup Behavior (`api/server.py`, `core/engine.py`):**
+  - `_shutdown_app_state()` runs both on lifespan exit and on partial startup failure in `try...finally`, executing independent fault-isolated cleanup steps: cancels and awaits `active_ws_tasks` (1.0s timeout), unsubscribes all 11 event forwarders, closes active WebSocket connections (`ws_manager.close_all()`), calls `eng.shutdown()`, and unconditionally resets `app.state.engine = None` and `app.state.event_bus = None`.
+  - `CreedEngine.shutdown()` is idempotent and wraps `_reminder_task.cancel()`, 5 `event_bus.unsubscribe()` calls, `tts.stop()`, `stt.stop_listening()`, `wake.close()`, and SQLite repository `.close()` calls in independent `try...except` blocks so partial failures do not block remaining cleanup.
+- **WebSocket Task Lifecycle & Cancellation (`api/server.py`):**
+  - `/ws` tracks per-connection `"chat"` `asyncio.Task` objects in both `conn_tasks` and `app.state.active_ws_tasks` with a done callback that discards completed/cancelled tasks.
+  - `"stop"` invokes `eng.stop_all()` and publishes `status_change("Idle")` on the scoped bus.
+  - On client disconnect or exception, `/ws` removes the socket from `ws_manager`, cancels every task in `conn_tasks`, and awaits `asyncio.gather(*conn_tasks, return_exceptions=True)` so no orphaned tasks or subscriptions remain.
+- **Configuration Ownership & Loading (`config/settings.py`, `api/server.py`):**
+  - `config/settings.py` calls `load_dotenv(BASE_DIR / ".env")` at import time and initializes the `CreedConfig` dataclass singleton (`config`).
+  - `POST /api/settings` validates 10 mutable runtime fields, writes updates atomically via `_write_env_atomic()` (`tempfile.mkstemp` + `fsync` + `os.replace`) to `Path(BASE_DIR) / ".env"`, and updates live `config` (plus `eng.ai.model` / `eng.ai.endpoint`) only after disk persistence succeeds.
+  - Dormant legacy fields `jee_tutor_model` (`JEE_TUTOR_MODEL`) and `vspotify_dir` (`VSPOTIFY_DIR`) remain preserved in `CreedConfig` and `.env.example`.
+- **CI Quality Gates & Test Execution (`.github/workflows/ci.yml`, `pyproject.toml`):**
+  - `.github/workflows/ci.yml` (`macos-latest`, Python 3.11) installs `-e ".[dev]"` and enforces hard quality gates:
+    - `python3 -m compileall -q core api intelligence modules monitoring config utils gui tests`
+    - `python3 -m ruff check core api intelligence monitoring config utils gui tests`
+    - `python3 -m mypy core api intelligence monitoring config`
+    - `python3 -m unittest discover -s tests -v`
+

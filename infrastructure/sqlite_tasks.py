@@ -38,6 +38,10 @@ def _serialize_steps(steps: list[TaskStep]) -> str:
                 "attempts": s.attempts,
                 "max_attempts": s.max_attempts,
                 "updated_at": s.updated_at,
+                "depends_on": list(s.depends_on),
+                "reversible": s.reversible,
+                "verification_status": s.verification_status,
+                "verification_evidence": s.verification_evidence,
             }
             for s in steps
         ]
@@ -60,6 +64,10 @@ def _deserialize_steps(raw: str) -> list[TaskStep]:
             attempts=int(item.get("attempts", 0)),
             max_attempts=int(item.get("max_attempts", 1)),
             updated_at=item.get("updated_at", ""),
+            depends_on=[int(d) for d in item.get("depends_on", [])],
+            reversible=bool(item.get("reversible", True)),
+            verification_status=str(item.get("verification_status", "")),
+            verification_evidence=str(item.get("verification_evidence", "")),
         )
         for item in data
     ]
@@ -91,10 +99,32 @@ class SQLiteTaskRepository:
         self.db_path = db_path
         self.lock = lock
         self.migrator = migrator or SQLiteMigrator(db_path)
+        self._conn: sqlite3.Connection | None = None
 
     def _connect(self) -> sqlite3.Connection:
+        # Caller holds self.lock. Reuse persistent WAL connection to eliminate connect churn & FD leaks.
+        if self._conn is not None:
+            try:
+                self._conn.execute("SELECT 1")
+                return self._conn
+            except sqlite3.Error:
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    pass
+                self._conn = None
+
         conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA cache_size=-8000")
+            conn.execute("PRAGMA busy_timeout=30000")
+        except sqlite3.Error:
+            pass
+        self._conn = conn
         return conn
 
     def initialize(self) -> None:
@@ -104,13 +134,21 @@ class SQLiteTaskRepository:
             except Exception as exc:
                 raise TaskStorageError(f"Task storage initialization failed: {exc}") from exc
 
-    def _row_to_task(self, row: sqlite3.Row, conn: sqlite3.Connection) -> TaskRecord:
+    def _row_to_task(
+        self,
+        row: sqlite3.Row,
+        conn: sqlite3.Connection,
+        preloaded_checkpoints: dict[int, sqlite3.Row] | None = None,
+    ) -> TaskRecord:
         steps = _deserialize_steps(row["steps_json"])
-        cp_rows = conn.execute(
-            "SELECT step_index, outcome, attempts, result, error, updated_at FROM task_checkpoints WHERE task_id = ?",
-            (row["id"],),
-        ).fetchall()
-        cp_map = {int(c["step_index"]): c for c in cp_rows}
+        if preloaded_checkpoints is not None:
+            cp_map = preloaded_checkpoints
+        else:
+            cp_rows = conn.execute(
+                "SELECT step_index, outcome, attempts, result, error, updated_at FROM task_checkpoints WHERE task_id = ?",
+                (row["id"],),
+            ).fetchall()
+            cp_map = {int(c["step_index"]): c for c in cp_rows}
         for s in steps:
             if s.step_index in cp_map:
                 cp = cp_map[s.step_index]
@@ -238,7 +276,20 @@ class SQLiteTaskRepository:
                         f"SELECT * FROM tasks {where} ORDER BY created_at DESC LIMIT ?",
                         params,
                     ).fetchall()
-                    return [self._row_to_task(r, conn) for r in rows]
+                    if not rows:
+                        return []
+                    # Batch-load checkpoints in a single query to eliminate N+1 reads.
+                    task_ids = [r["id"] for r in rows]
+                    ph = ",".join("?" for _ in task_ids)
+                    cp_rows = conn.execute(
+                        f"SELECT task_id, step_index, outcome, attempts, result, error, updated_at "
+                        f"FROM task_checkpoints WHERE task_id IN ({ph})",
+                        task_ids,
+                    ).fetchall()
+                    cp_by_task: dict[str, dict[int, sqlite3.Row]] = {}
+                    for c in cp_rows:
+                        cp_by_task.setdefault(c["task_id"], {})[int(c["step_index"])] = c
+                    return [self._row_to_task(r, conn, preloaded_checkpoints=cp_by_task.get(r["id"], {})) for r in rows]
             except sqlite3.Error as exc:
                 raise TaskStorageError(f"Failed listing tasks: {exc}") from exc
 
@@ -553,11 +604,22 @@ class SQLiteTaskRepository:
 
     def close(self) -> None:
         with self.lock:
-            try:
-                conn = self._connect()
+            if self._conn is not None:
                 try:
-                    conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
-                finally:
-                    conn.close()
-            except sqlite3.Error:
-                pass
+                    self._conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                except sqlite3.Error:
+                    pass
+                try:
+                    self._conn.close()
+                except sqlite3.Error:
+                    pass
+                self._conn = None
+            else:
+                try:
+                    conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
+                    try:
+                        conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                    finally:
+                        conn.close()
+                except sqlite3.Error:
+                    pass

@@ -3,8 +3,10 @@ import json
 import logging
 import os
 from typing import Any, AsyncGenerator, Optional
+
 from dotenv import load_dotenv
 from groq import AsyncGroq
+
 from modules.base_ai import BaseAIProvider, ProviderError, ProviderEvent, ProviderUnavailableError
 
 load_dotenv()
@@ -61,9 +63,9 @@ class CloudModule(BaseAIProvider):
         return self.is_tool_calling_supported(model or self.model)
 
     @staticmethod
-    def _format_messages_for_openai(history: list) -> list[dict]:
+    def _format_messages_for_openai(history: list) -> list[Any]:
         """Convert CREED internal tool-loop messages into OpenAI/Groq chat format."""
-        formatted: list[dict] = []
+        formatted: list[Any] = []
         pending_tool_ids: list[str] = []
         call_counter = 0
 
@@ -123,7 +125,10 @@ class CloudModule(BaseAIProvider):
                 messages=self._format_messages_for_openai(history),
                 stream=False,
             )
-            return response.choices[0].message.content or ""
+            choices = getattr(response, "choices", None)
+            if choices:
+                return str(choices[0].message.content or "")
+            return ""
         except Exception as e:
             raise ProviderError(str(e), provider=self.provider_name, cause=e) from e
 

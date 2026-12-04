@@ -9,14 +9,15 @@ from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable, Union
 
 from core.event_bus import event_bus
+from core.policy import AuthorizationDecision
 from core.ports.tasks import (
     ApprovalConflictError,
     ApprovalExpiredError,
     ApprovalInvalidatedError,
     ApprovalRequest,
+    ExecutionStatus,
     RetryPolicy,
     StepOutcome,
-    TaskError,
     TaskEvent,
     TaskLeaseLostError,
     TaskNotFoundError,
@@ -28,20 +29,20 @@ from core.ports.tasks import (
     TaskStep,
     compute_action_payload_hash,
 )
-from core.policy import AuthorizationDecision
 from core.tools import UncertainCancellationError
+from core.verifier import VerificationEngine
 from utils.logger import correlation_scope, log_event
 
 StepHandler = Callable[[TaskStep, asyncio.Event], Union[Any, Awaitable[Any]]]
 StepAuthorizer = Callable[[TaskStep], AuthorizationDecision]
 
 
-def _emit_task_update(task_id: str, conversation_id: str, status: str, event_type: str) -> None:
+def _emit_task_update(task_id: str, conversation_id: str, status: str, event_type: str, bus: Any = None) -> None:
     try:
         loop = asyncio.get_running_loop()
         if loop.is_running():
             loop.create_task(
-                event_bus.publish(
+                (bus or event_bus).publish(
                     "task_update",
                     {
                         "task_id": task_id,
@@ -222,8 +223,9 @@ class InMemoryTaskRepository:
 class CheckpointManager:
     """Persists explicit step-boundary state: not_started -> uncertain (pre-exec) -> completed/failed."""
 
-    def __init__(self, repo: TaskRepository):
+    def __init__(self, repo: TaskRepository, event_bus: Any = None):
         self.repo = repo
+        self.event_bus = event_bus
 
     def mark_step_started(self, task: TaskRecord, step: TaskStep) -> None:
         """Persist UNCERTAIN before executing side effects so crash recovery never blindly duplicates."""
@@ -282,8 +284,9 @@ class CheckpointManager:
 class ApprovalManager:
     """Manages cryptographic payload-bound approval gates before consequential or post-crash uncertain actions."""
 
-    def __init__(self, repo: TaskRepository):
+    def __init__(self, repo: TaskRepository, event_bus: Any = None):
         self.repo = repo
+        self.event_bus = event_bus
 
     def request_approval(
         self,
@@ -328,7 +331,7 @@ class ApprovalManager:
                 },
             )
         )
-        _emit_task_update(task.id, task.conversation_id, task.status.value, "approval_requested")
+        _emit_task_update(task.id, task.conversation_id, task.status.value, "approval_requested", bus=self.event_bus)
         return req
 
     def verify_payload_integrity(self, approval: ApprovalRequest, step: TaskStep) -> None:
@@ -395,6 +398,9 @@ class TaskRunner:
         repo: TaskRepository,
         owner_id: str = "local",
         authorizer: StepAuthorizer | None = None,
+        event_bus: Any = None,
+        verifier: VerificationEngine | None = None,
+        max_concurrent_steps: int = 4,
     ):
         self.step_handler = step_handler
         self.checkpoints = checkpoints
@@ -402,6 +408,39 @@ class TaskRunner:
         self.repo = repo
         self.owner_id = owner_id
         self.authorizer = authorizer
+        self.event_bus = event_bus
+        self.verifier = verifier or VerificationEngine()
+        self.max_concurrent_steps = max(1, int(max_concurrent_steps))
+
+    def _collect_concurrent_readonly_wave(
+        self,
+        task: TaskRecord,
+        start_idx: int,
+        approved_steps: dict[int, ApprovalRequest],
+    ) -> list[TaskStep]:
+        if self.max_concurrent_steps <= 1 or self.authorizer is None:
+            return []
+        wave: list[TaskStep] = []
+        for idx in range(start_idx, min(len(task.steps), start_idx + self.max_concurrent_steps)):
+            step = task.steps[idx]
+            if step.outcome != StepOutcome.NOT_STARTED:
+                break
+            if step.requires_approval or step.step_index in approved_steps or step.action == "agent_turn":
+                break
+            if any(
+                dep < 0 or dep >= start_idx or task.steps[dep].outcome != StepOutcome.COMPLETED
+                for dep in step.depends_on
+            ):
+                break
+            decision = self.authorizer(step)
+            if (
+                not decision.allowed
+                or decision.requires_approval
+                or decision.effective_side_effect != "read_only"
+            ):
+                break
+            wave.append(step)
+        return wave if len(wave) >= 2 else []
 
     async def _invoke_step(self, step: TaskStep, cancel_event: asyncio.Event, timeout_s: float | None) -> Any:
         coro_or_val = self.step_handler(step, cancel_event)
@@ -477,6 +516,85 @@ class TaskRunner:
                         self.repo.update_task(task)
                         continue
 
+                    wave = self._collect_concurrent_readonly_wave(
+                        task, task.current_step_index, approved_steps
+                    )
+                    if wave:
+                        for w_step in wave:
+                            self.checkpoints.mark_step_started(task, w_step)
+                        results = await asyncio.gather(
+                            *(
+                                self._invoke_step(w_step, cancel_event, task.timeout_s)
+                                for w_step in wave
+                            ),
+                            return_exceptions=True,
+                        )
+                        for w_step, w_res in zip(wave, results):
+                            if isinstance(w_res, BaseException):
+                                err_msg = str(w_res) or type(w_res).__name__
+                                self.checkpoints.mark_step_failed(task, w_step, err_msg)
+                                task.status = TaskStatus.FAILED
+                                task.error = err_msg
+                                task.completed_at = datetime.now().isoformat()
+                                self.repo.update_task(task)
+                                self.repo.append_event(
+                                    TaskEvent(
+                                        id=None,
+                                        task_id=task.id,
+                                        event_type="task_failed",
+                                        status=task.status.value,
+                                        step_index=w_step.step_index,
+                                        message=err_msg,
+                                    )
+                                )
+                                return task
+                            ver = self.verifier.verify(
+                                w_step.action, w_step.args, "" if w_res is None else str(w_res)
+                            )
+                            w_step.verification_status = ver.status.value
+                            w_step.verification_evidence = ver.evidence
+                            if ver.status == ExecutionStatus.VERIFICATION_FAILED:
+                                err_msg = f"Verification failed: {ver.evidence}"
+                                self.checkpoints.mark_step_failed(task, w_step, err_msg)
+                                task.status = TaskStatus.FAILED
+                                task.error = err_msg
+                                task.completed_at = datetime.now().isoformat()
+                                self.repo.update_task(task)
+                                return task
+                            self.checkpoints.mark_step_completed(task, w_step, w_res)
+                            _emit_task_update(
+                                task.id,
+                                task.conversation_id,
+                                task.status.value,
+                                "step_completed",
+                                bus=getattr(self, "event_bus", None),
+                            )
+                        continue
+
+                    for dep_idx in step.depends_on:
+                        if (
+                            dep_idx < 0
+                            or dep_idx >= len(task.steps)
+                            or task.steps[dep_idx].outcome != StepOutcome.COMPLETED
+                        ):
+                            dep_err = f"Dependency step {dep_idx} is not completed for step '{step.name}'."
+                            self.checkpoints.mark_step_failed(task, step, dep_err)
+                            task.status = TaskStatus.FAILED
+                            task.error = dep_err
+                            task.completed_at = datetime.now().isoformat()
+                            self.repo.update_task(task)
+                            self.repo.append_event(
+                                TaskEvent(
+                                    id=None,
+                                    task_id=task.id,
+                                    event_type="task_failed",
+                                    status=task.status.value,
+                                    step_index=step.step_index,
+                                    message=dep_err,
+                                )
+                            )
+                            return task
+
                     if self.authorizer is not None and step.action != "agent_turn":
                         decision = self.authorizer(step)
                         if not decision.allowed:
@@ -551,8 +669,38 @@ class TaskRunner:
 
                         self.checkpoints.mark_step_started(task, step)
                         try:
+                            if step.action == "agent_turn" and step.depends_on:
+                                prior_outputs = [
+                                    {
+                                        "step_index": d,
+                                        "name": task.steps[d].name,
+                                        "action": task.steps[d].action,
+                                        "result": (task.steps[d].result or "")[:1500],
+                                    }
+                                    for d in step.depends_on
+                                    if 0 <= d < len(task.steps)
+                                ]
+                                step.args["prior_step_outputs"] = prior_outputs
                             res = await self._invoke_step(step, cancel_event, task.timeout_s)
+                            if step.action != "agent_turn":
+                                ver = self.verifier.verify(
+                                    step.action, step.args, "" if res is None else str(res)
+                                )
+                                step.verification_status = ver.status.value
+                                step.verification_evidence = ver.evidence
+                                if ver.status == ExecutionStatus.VERIFICATION_FAILED:
+                                    raise RuntimeError(f"Verification failed: {ver.evidence}")
+                            else:
+                                step.verification_status = ExecutionStatus.SUCCESS.value
+                                step.verification_evidence = "Agent turn completed."
                             self.checkpoints.mark_step_completed(task, step, res)
+                            _emit_task_update(
+                                task.id,
+                                task.conversation_id,
+                                task.status.value,
+                                "step_completed",
+                                bus=getattr(self, "event_bus", None),
+                            )
                             last_err = None
                             break
                         except UncertainCancellationError as unc_exc:
@@ -632,7 +780,7 @@ class TaskRunner:
                         message=f"Task '{task.title}' completed.",
                     )
                 )
-                _emit_task_update(task.id, task.conversation_id, task.status.value, "task_completed")
+                _emit_task_update(task.id, task.conversation_id, task.status.value, "task_completed", bus=getattr(self, "event_bus", None))
                 log_event("TaskRunner", "task_completed", task_id=task.id)
                 return task
             finally:
@@ -722,12 +870,14 @@ class TaskOrchestrator:
         step_handler: StepHandler,
         instance_id: str | None = None,
         authorizer: StepAuthorizer | None = None,
+        event_bus: Any = None,
     ):
         self.repo = repo
         self.instance_id = instance_id or f"orch-{uuid.uuid4().hex[:8]}"
         self.repo.initialize()
         self.checkpoints = CheckpointManager(repo)
-        self.approvals = ApprovalManager(repo)
+        self.event_bus = event_bus
+        self.approvals = ApprovalManager(repo, event_bus=event_bus)
         self.runner = TaskRunner(
             step_handler,
             self.checkpoints,
@@ -735,6 +885,7 @@ class TaskOrchestrator:
             repo,
             owner_id=self.instance_id,
             authorizer=authorizer,
+            event_bus=event_bus,
         )
         self.recovery = TaskRecoveryService(repo, self.approvals, instance_id=self.instance_id)
         self._active_handles: dict[str, tuple[asyncio.Task, asyncio.Event, asyncio.Event]] = {}
@@ -768,6 +919,8 @@ class TaskOrchestrator:
                 requires_approval=bool(s.get("requires_approval", False)),
                 idempotent=bool(s.get("idempotent", False)),
                 max_attempts=int(s.get("max_attempts", rp.max_attempts)),
+                depends_on=[int(d) for d in s.get("depends_on", [])],
+                reversible=bool(s.get("reversible", True)),
             )
             for idx, s in enumerate(steps)
         ]

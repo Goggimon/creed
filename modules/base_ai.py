@@ -377,6 +377,18 @@ class ProviderRegistry:
 
         reg = cls()
         reg.register("ollama", lambda **kw: OllamaProvider(**kw), default=True, tier="local", supports_tools=True)
+        try:
+            from core.mlx_provider import MLXProvider
+
+            reg.register(
+                "mlx",
+                lambda **kw: MLXProvider(**kw),
+                tier="local",
+                supports_tools=False,
+                default_model="mlx-community/Qwen2.5-3B-Instruct-4bit",
+            )
+        except Exception:
+            pass
         reg.register("mock", lambda **kw: MockLLMProvider(**kw), tier="local", supports_tools=True)
         reg.register(
             "groq",

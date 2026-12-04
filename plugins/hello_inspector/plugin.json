@@ -1,0 +1,7 @@
+{
+  "name": "hello_inspector",
+  "version": "1.0.0",
+  "description": "CREED V6 reference local extension demonstrating least-privilege read-only tool registration.",
+  "entrypoint": "extension.py:register",
+  "capabilities": ["read_only"]
+}

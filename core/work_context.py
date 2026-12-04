@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 from typing import Any, Optional
 
 from core.ports.tasks import TaskRecord, TaskStatus

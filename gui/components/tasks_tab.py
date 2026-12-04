@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from datetime import datetime
+
+from components.tabs import AutomationTab, _make_header
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QSplitter,
@@ -16,8 +19,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from components.tabs import AutomationTab, _make_header
-
 
 _STATUS_COLORS = {
     "queued": "#67E8F9",
@@ -53,6 +54,7 @@ class TasksTab(QWidget):
     cancel_task_requested = Signal(str)
     refresh_approvals_requested = Signal()
     resolve_approval_requested = Signal(str, str)  # approval_id, decision
+    create_task_requested = Signal(str)  # natural-language task directive
 
     def __init__(self):
         super().__init__()
@@ -143,6 +145,21 @@ class TasksTab(QWidget):
         filter_row.addStretch()
         filter_row.addWidget(self.status_filter)
         lp_lay.addLayout(filter_row)
+
+        new_task_row = QHBoxLayout()
+        new_task_row.setSpacing(6)
+        self.new_task_input = QLineEdit()
+        self.new_task_input.setPlaceholderText("New autonomous task (e.g., organize Downloads by file type)...")
+        self.new_task_input.setStyleSheet(
+            "background-color: #10151B; border: 1px solid #22303F; border-radius: 6px; padding: 6px 10px; color: #E6EDF2; font-size: 12px;"
+        )
+        self.new_task_input.returnPressed.connect(self._emit_create_task)
+        self.new_task_btn = QPushButton("+ NEW TASK")
+        self.new_task_btn.setObjectName("primary_btn")
+        self.new_task_btn.clicked.connect(self._emit_create_task)
+        new_task_row.addWidget(self.new_task_input, 1)
+        new_task_row.addWidget(self.new_task_btn)
+        lp_lay.addLayout(new_task_row)
 
         task_scroll = QScrollArea()
         task_scroll.setWidgetResizable(True)
@@ -269,6 +286,12 @@ class TasksTab(QWidget):
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
+    def _emit_create_task(self):
+        text = self.new_task_input.text().strip()
+        if text:
+            self.new_task_input.clear()
+            self.create_task_requested.emit(text)
+
     def _emit_refresh(self):
         self.clear_error()
         flt = self.status_filter.currentText().strip()
@@ -321,7 +344,7 @@ class TasksTab(QWidget):
             card = QFrame()
             card.setObjectName("panel_card")
             if tid == self._selected_task_id:
-                card.setStyleSheet("QFrame#panel_card { border: 1px solid #67E8F9; }")
+                card.setStyleSheet("QFrame#panel_card { border: 1px solid #DC2626; }")
             v = QVBoxLayout(card)
             v.setContentsMargins(12, 10, 12, 10)
             v.setSpacing(6)
@@ -439,14 +462,25 @@ class TasksTab(QWidget):
             st_row.addWidget(obadge)
             sv.addLayout(st_row)
 
+            deps = step.get("depends_on") or []
+            dep_str = f"Depends On: {deps}  •  " if deps else ""
+            ver_status = step.get("verification_status") or "not_checked"
+            ver_evidence = step.get("verification_evidence") or ""
             smeta = QLabel(
-                f"Attempts: {step.get('attempts', 0)}/{step.get('max_attempts', 1)}  •  "
+                f"{dep_str}Attempts: {step.get('attempts', 0)}/{step.get('max_attempts', 1)}  •  "
                 f"Approval Gate: {'YES' if step.get('requires_approval') else 'NO'}  •  "
+                f"Verification: {ver_status.upper()}\n"
                 f"Args: {step.get('args', {})}"
             )
             smeta.setObjectName("meta_label")
             smeta.setWordWrap(True)
             sv.addWidget(smeta)
+
+            if ver_evidence:
+                vlbl = QLabel(f"Verification Evidence: {ver_evidence[:240]}")
+                vlbl.setStyleSheet("color: #10B981; font-family: 'SF Mono', 'Menlo', monospace; font-size: 10.5px;")
+                vlbl.setWordWrap(True)
+                sv.addWidget(vlbl)
 
             if step.get("result"):
                 rlbl = QLabel(f"Result: {step['result'][:240]}")

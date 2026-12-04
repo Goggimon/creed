@@ -75,6 +75,8 @@ def _make_test_engine(ai_impl=None, stt_impl=None, tts_impl=None) -> CreedEngine
     engine.tts = tts_impl or TTSModule(max_queue_size=8)
     engine.task_orchestrator = None
     engine.sessions = {}
+    from core.event_bus import EventBus
+    engine.event_bus = EventBus()
     return engine
 
 
@@ -1561,16 +1563,25 @@ class TestTaskAPIAndSecurity(unittest.IsolatedAsyncioTestCase):
         except Exception as exc:
             self.skipTest(f"FastAPI TestClient unavailable: {exc}")
 
-        import api.server as srv
+        from api.server import create_app
+        from core.engine import CreedEngine
+        from core.event_bus import EventBus
         from core.tasks import InMemoryTaskRepository, TaskOrchestrator
+        from core.tools import ToolRegistry
+        from modules.base_ai import MockLLMProvider
 
-        orig_orch = getattr(srv.engine, "task_orchestrator", None)
         test_repo = InMemoryTaskRepository()
         test_orch = TaskOrchestrator(test_repo, step_handler=lambda s, c: "ok")
         test_orch.recover_on_startup()
-        srv.engine.task_orchestrator = test_orch
+        test_eng = CreedEngine(
+            ai_provider=MockLLMProvider(),
+            tools=ToolRegistry(),
+            task_orchestrator=test_orch,
+            event_bus_instance=EventBus(),
+        )
+        test_app = create_app(engine_factory=lambda: test_eng)
 
-        try:
+        with TestClient(test_app, raise_server_exceptions=False) as client:
             # Create a task in conv-b with an approval gate (auto_start=False so we control state deterministically)
             tb = test_orch.submit_task(
                 title="Conv B Secret Task",
@@ -1590,8 +1601,6 @@ class TestTaskAPIAndSecurity(unittest.IsolatedAsyncioTestCase):
                 conversation_id="conv-a",
                 auto_start=False,
             )
-
-            client = TestClient(srv.app, raise_server_exceptions=False)
 
             # Isolation: conv-a cannot inspect, pause, resume, cancel, or read events of conv-b's task
             self.assertEqual(client.get(f"/api/tasks/{tb.id}?conversation_id=conv-a").status_code, 404)
@@ -1637,8 +1646,7 @@ class TestTaskAPIAndSecurity(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(page1["items"]), 1)
             self.assertEqual(page1["total"], 2)
             self.assertTrue(page1["has_more"])
-        finally:
-            srv.engine.task_orchestrator = orig_orch
+
 
     def test_6_lease_fencing_blocks_stale_worker_commit(self):
         import tempfile

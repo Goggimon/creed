@@ -10,6 +10,10 @@ class MemoryError(Exception):
 class MigrationError(MemoryError):
     """Raised when a database schema migration or backup verification fails."""
 
+    def __init__(self, message: str = "", backup_path: str | None = None) -> None:
+        super().__init__(message)
+        self.backup_path = backup_path
+
 
 class UnsupportedSchemaVersionError(MigrationError):
     """Raised when the database schema version is newer than supported."""

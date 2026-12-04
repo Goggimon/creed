@@ -54,11 +54,29 @@ class TaskStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+class ExecutionStatus(str, Enum):
+    SUCCESS = "SUCCESS"
+    FAILED = "FAILED"
+    PARTIALLY_COMPLETED = "PARTIALLY_COMPLETED"
+    AWAITING_APPROVAL = "AWAITING_APPROVAL"
+    CANCELLED = "CANCELLED"
+    VERIFICATION_FAILED = "VERIFICATION_FAILED"
+    UNKNOWN = "UNKNOWN"
+
+
 class StepOutcome(str, Enum):
     NOT_STARTED = "not_started"
     UNCERTAIN = "uncertain"
     COMPLETED = "completed"
     FAILED = "failed"
+
+
+@dataclass
+class VerificationResult:
+    status: ExecutionStatus
+    evidence: str
+    checked_at: str = ""
+    details: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -81,6 +99,10 @@ class TaskStep:
     attempts: int = 0
     max_attempts: int = 1
     updated_at: str = ""
+    depends_on: list[int] = field(default_factory=list)
+    reversible: bool = True
+    verification_status: str = ""
+    verification_evidence: str = ""
 
 
 def compute_action_payload_hash(step: TaskStep) -> str:

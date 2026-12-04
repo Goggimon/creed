@@ -8,8 +8,11 @@ import queue
 import sys
 import threading
 import time
+from typing import Optional
+
 import numpy as np
 import sounddevice as sd
+
 from config.settings import config
 from monitoring.latency_tracker import latency_tracker
 
@@ -20,7 +23,7 @@ class STTEngine:
     def __init__(
         self,
         event_bus,
-        model_size: str = None,
+        model_size: Optional[str] = None,
         energy_threshold: float = 0.015,
         silence_limit: float = 0.85,
     ):

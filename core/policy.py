@@ -5,8 +5,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-
 VALID_SIDE_EFFECTS = ("unknown", "read_only", "local_write", "system_control", "external")
+VALID_AUTONOMY_MODES = ("ASSISTED", "SUPERVISED", "RESTRICTED_AUTOMATION")
 
 # Host-owned defaults: capabilities that always require user approval regardless of plugin claims
 DEFAULT_APPROVAL_REQUIRED_CAPABILITIES = frozenset(
@@ -55,8 +55,18 @@ class AuthorizationPolicy:
 
     Plugin-declared capabilities and approval flags are treated strictly as
     requests/claims; the host policy makes the final allow/approval decision.
+
+    Autonomy Modes (CREED V3):
+    - ASSISTED: Requires user approval for all local_write, system_control, external,
+      unknown, and sensitive capability actions.
+    - SUPERVISED (default): Auto-allows safe read_only and non-approval local_write
+      actions; requires approval for system_control, external, unknown, and explicitly
+      approval-gated tools.
+    - RESTRICTED_AUTOMATION: Never bypasses mandatory destructive, shell_exec,
+      credential_access, external_network, or system_control gates.
     """
 
+    autonomy_mode: str = "SUPERVISED"
     blocked_tools: set[str] = field(default_factory=set)
     blocked_capabilities: set[str] = field(default_factory=set)
     allowed_plugin_capabilities: set[str] | None = None
@@ -67,6 +77,15 @@ class AuthorizationPolicy:
     approval_required_capabilities: set[str] = field(
         default_factory=lambda: set(DEFAULT_APPROVAL_REQUIRED_CAPABILITIES)
     )
+
+    def set_autonomy_mode(self, mode: str) -> str:
+        normalized = (mode or "SUPERVISED").strip().upper()
+        if normalized not in VALID_AUTONOMY_MODES:
+            raise ValueError(
+                f"Invalid autonomy mode '{mode}'. Valid modes: {', '.join(VALID_AUTONOMY_MODES)}."
+            )
+        self.autonomy_mode = normalized
+        return self.autonomy_mode
 
     def evaluate(
         self,
@@ -91,6 +110,7 @@ class AuthorizationPolicy:
         caps = tuple(getattr(tool_spec, "capabilities", ()) or ())
         side_effect = getattr(tool_spec, "side_effect", "unknown") or "unknown"
         plugin_name = getattr(tool_spec, "plugin_name", None)
+        mode = (self.autonomy_mode or "SUPERVISED").upper()
 
         for cap in caps:
             if cap in self.blocked_capabilities:
@@ -123,6 +143,8 @@ class AuthorizationPolicy:
             reasons.append("host policy requires approval for this tool")
         if side_effect in self.approval_required_side_effects:
             reasons.append(f"side-effect classification '{side_effect}' requires approval")
+        if mode == "ASSISTED" and side_effect == "local_write":
+            reasons.append("ASSISTED autonomy mode requires approval for local_write actions")
         sensitive_caps = [c for c in caps if c in self.approval_required_capabilities]
         if sensitive_caps:
             reasons.append(f"sensitive capability ({', '.join(sensitive_caps)}) requires approval")
@@ -139,7 +161,7 @@ class AuthorizationPolicy:
         return AuthorizationDecision(
             allowed=True,
             requires_approval=False,
-            reason="Allowed by host policy.",
+            reason=f"Allowed by host policy ({mode}).",
             effective_side_effect=side_effect,
             capabilities=caps,
         )

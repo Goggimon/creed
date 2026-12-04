@@ -7,6 +7,7 @@ import re
 import threading
 import uuid
 from datetime import datetime, timedelta
+
 from config.settings import config
 from core.ports.memory import (
     MemoryError,
@@ -15,6 +16,23 @@ from core.ports.memory import (
     UnsupportedSchemaVersionError,
 )
 from utils.logger import log_event
+
+__all__ = [
+    "InMemoryMemoryRepository",
+    "MemoryError",
+    "MemoryRepository",
+    "MigrationError",
+    "Module",
+    "STOPWORDS",
+    "STRUCTURED_CATEGORIES",
+    "UnsupportedSchemaVersionError",
+    "register_tools",
+]
+
+STRUCTURED_CATEGORIES = ("preference", "project", "instruction", "procedural", "episodic")
+_FACT_NOTE_RE = re.compile(
+    r"^(?P<key>.+?)\s*::\s*(?P<value>.+?)\s*\[source=(?P<source>[^,\]]+),\s*confidence=(?P<confidence>[0-9.]+)\]\s*$"
+)
 
 STOPWORDS = {
     "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
@@ -433,6 +451,116 @@ class Module:
     def delete_note_by_id(self, note_id: int) -> bool:
         return self.repo.delete_note_by_id(note_id)
 
+    # -------- V1.5 STRUCTURED MEMORY --------
+    def save_structured_fact(
+        self,
+        category: str,
+        key: str,
+        value: str,
+        source: str = "user",
+        confidence: float = 0.9,
+    ) -> dict:
+        cat = (category or "").strip().lower()
+        if cat not in STRUCTURED_CATEGORIES:
+            raise ValueError(
+                f"Invalid structured memory category '{category}'. "
+                f"Expected one of: {', '.join(STRUCTURED_CATEGORIES)}"
+            )
+        clean_key = re.sub(r"\s+", " ", (key or "").strip())
+        clean_val = (value or "").strip()
+        if not clean_key or not clean_val:
+            raise ValueError("Both 'key' and 'value' are required for structured memory.")
+        clean_source = re.sub(r"[,\]\n\r]+", " ", (source or "user").strip()) or "user"
+        conf = max(0.0, min(1.0, float(confidence)))
+
+        replaced_ids: list[int] = []
+        for existing in self.list_structured_facts(category=cat):
+            if existing["key"].lower() == clean_key.lower():
+                if self.delete_note_by_id(int(existing["id"])):
+                    replaced_ids.append(int(existing["id"]))
+
+        encoded = f"{clean_key} :: {clean_val} [source={clean_source}, confidence={conf:.2f}]"
+        rec = self.add_note(tag=f"fact:{cat}", note=encoded)
+        return {
+            "id": rec["id"],
+            "category": cat,
+            "key": clean_key,
+            "value": clean_val,
+            "source": clean_source,
+            "confidence": conf,
+            "timestamp": rec["timestamp"],
+            "replaced_ids": replaced_ids,
+        }
+
+    def list_structured_facts(self, category: str = "", query: str = "") -> list[dict]:
+        cat_filter = (category or "").strip().lower()
+        q_filter = (query or "").strip().lower()
+        raw_notes = self.list_notes(query=f"fact:{cat_filter}" if cat_filter else "fact:")
+        facts: list[dict] = []
+        for n in raw_notes:
+            tag = str(n.get("tag") or "")
+            if not tag.startswith("fact:"):
+                continue
+            cat = tag.split(":", 1)[1].strip().lower()
+            if cat_filter and cat != cat_filter:
+                continue
+            note_text = str(n.get("note") or "")
+            m = _FACT_NOTE_RE.match(note_text)
+            if m:
+                key = m.group("key").strip()
+                val = m.group("value").strip()
+                src = m.group("source").strip()
+                try:
+                    conf = float(m.group("confidence"))
+                except ValueError:
+                    conf = 0.9
+            else:
+                if "::" in note_text:
+                    key, val = (p.strip() for p in note_text.split("::", 1))
+                else:
+                    key, val = "fact", note_text.strip()
+                src = "user"
+                conf = 0.9
+            if q_filter and q_filter not in key.lower() and q_filter not in val.lower() and q_filter not in cat:
+                continue
+            facts.append(
+                {
+                    "id": n.get("id"),
+                    "category": cat,
+                    "key": key,
+                    "value": val,
+                    "source": src,
+                    "confidence": conf,
+                    "timestamp": n.get("timestamp", ""),
+                }
+            )
+        return facts
+
+    def delete_structured_fact(
+        self,
+        fact_id: int | None = None,
+        key: str | None = None,
+        category: str | None = None,
+    ) -> int:
+        if fact_id is not None:
+            facts = self.list_structured_facts()
+            for f in facts:
+                if int(f["id"]) == int(fact_id):
+                    return 1 if self.delete_note_by_id(int(fact_id)) else 0
+            return 0
+
+        cat_filter = (category or "").strip().lower()
+        key_filter = (key or "").strip().lower()
+        if not key_filter and not cat_filter:
+            return 0
+        deleted = 0
+        for f in self.list_structured_facts(category=cat_filter):
+            if key_filter and f["key"].lower() != key_filter:
+                continue
+            if self.delete_note_by_id(int(f["id"])):
+                deleted += 1
+        return deleted
+
     # -------- CONVERSATIONS & MESSAGES --------
     def ensure_conversation(self, session_id: str, title: str = "New Conversation"):
         self.repo.ensure_conversation(session_id, title=title)
@@ -456,7 +584,7 @@ class Module:
     def list_workflows(self) -> list[dict]:
         return self.repo.list_workflows()
 
-    def get_workflow(self, workflow_id: int = None, name: str = None) -> dict | None:
+    def get_workflow(self, workflow_id: int | None = None, name: str | None = None) -> dict | None:
         return self.repo.get_workflow(workflow_id=workflow_id, name=name)
 
     def create_workflow(self, name: str, description: str, steps: list[dict]) -> dict:
@@ -866,6 +994,70 @@ def register_tools(registry, memory_module: Module):
         },
         handler=lambda minutes, message: memory_module.handle(
             "remind", f"remind in {int(minutes)} minutes {message}", {}
+        ),
+        capabilities=["memory_write"],
+        side_effect="local_write",
+    )
+    registry.register(
+        name="memory_save_fact",
+        description=(
+            "Save or update a structured persistent fact with category "
+            "(preference, project, instruction, procedural, episodic), key, value, source, and confidence."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": list(STRUCTURED_CATEGORIES),
+                    "description": "Structured memory category",
+                },
+                "key": {"type": "string", "description": "Short canonical fact key"},
+                "value": {"type": "string", "description": "Fact value"},
+                "source": {"type": "string", "description": "Attribution source (e.g. user, system, tool)"},
+                "confidence": {"type": "number", "description": "Confidence between 0.0 and 1.0"},
+            },
+            "required": ["category", "key", "value"],
+        },
+        handler=lambda category, key, value, source="user", confidence=0.9: json.dumps(
+            memory_module.save_structured_fact(category, key, value, source=source, confidence=confidence),
+            ensure_ascii=False,
+        ),
+        capabilities=["memory_write"],
+        side_effect="local_write",
+    )
+    registry.register(
+        name="memory_list_facts",
+        description="List structured persistent facts, optionally filtered by category or search query.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "category": {"type": "string", "description": "Optional category filter"},
+                "query": {"type": "string", "description": "Optional search query"},
+            },
+        },
+        handler=lambda category="", query="": json.dumps(
+            memory_module.list_structured_facts(category=category, query=query),
+            ensure_ascii=False,
+        ),
+        capabilities=["memory_read"],
+        side_effect="read_only",
+    )
+    registry.register(
+        name="memory_delete_fact",
+        description="Delete a structured persistent fact by fact_id or by key/category.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "fact_id": {"type": "integer", "description": "Optional numeric fact ID"},
+                "key": {"type": "string", "description": "Optional fact key"},
+                "category": {"type": "string", "description": "Optional category"},
+            },
+        },
+        handler=lambda fact_id=None, key="", category="": (
+            f"Deleted {cnt} structured fact(s)."
+            if (cnt := memory_module.delete_structured_fact(fact_id=fact_id, key=key or None, category=category or None)) > 0
+            else "No matching structured fact found."
         ),
         capabilities=["memory_write"],
         side_effect="local_write",

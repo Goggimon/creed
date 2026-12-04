@@ -70,10 +70,11 @@ class RouteDecision:
     requested_provider: str = ""
     requested_model: str = ""
     provider_unavailable: bool = False
+    strategy: str = "STANDARD"  # "FAST" | "STANDARD" | "DEEP" | "RESEARCH" | "EXECUTION" | "RECOVERY"
 
 
 class ModelRouter:
-    """Privacy-first, capability-aware local/cloud router across Instant, Intelligent, and Background paths."""
+    """Privacy-first, capability-aware local/cloud router across 6 strategies and 3 backward-compatible paths."""
 
     def _pick_installed(self, candidates: list[str], installed: list[str], fallback: str) -> str:
         for cand in candidates:
@@ -92,10 +93,6 @@ class ModelRouter:
         text: str,
         privacy_meta: Optional[ContextPrivacyMetadata] = None,
     ) -> str:
-        """
-        Classify turn privacy using explicit component metadata first,
-        with keyword heuristics only as a secondary fallback.
-        """
         if privacy_meta is not None:
             if privacy_meta.is_private:
                 return "private"
@@ -115,7 +112,6 @@ class ModelRouter:
         needs_tools: bool,
         preferred: Optional[str] = None,
     ) -> tuple[str, str, bool]:
-        """Select a compatible local provider without hardcoding Ollama as the only backend."""
         providers = list(local_providers or [])
         if not providers:
             if active_tier == "local":
@@ -283,6 +279,7 @@ class ModelRouter:
                     requested_provider=req_provider,
                     requested_model=req_model,
                     provider_unavailable=True,
+                    strategy=cls.strategy,
                 )
 
             target_tier = target_info.get("tier", "local")
@@ -308,6 +305,7 @@ class ModelRouter:
                         ),
                         requested_provider=req_provider,
                         requested_model=req_model,
+                        strategy=cls.strategy,
                     )
 
                 chosen_cloud_model = req_model or target_info.get("default_model") or config.cloud_model
@@ -330,6 +328,7 @@ class ModelRouter:
                         ),
                         requested_provider=req_provider,
                         requested_model=req_model,
+                        strategy=cls.strategy,
                     )
 
                 return RouteDecision(
@@ -346,6 +345,7 @@ class ModelRouter:
                     fallback_occurred=False,
                     requested_provider=req_provider,
                     requested_model=req_model,
+                    strategy=cls.strategy,
                 )
 
             # Local manual override
@@ -368,6 +368,7 @@ class ModelRouter:
                     ),
                     requested_provider=req_provider,
                     requested_model=req_model,
+                    strategy=cls.strategy,
                 )
 
             chosen_local_model = req_model or resolved_local_model or target_info.get("default_model", "")
@@ -385,6 +386,7 @@ class ModelRouter:
                 fallback_occurred=False,
                 requested_provider=req_provider,
                 requested_model=req_model,
+                strategy=cls.strategy,
             )
 
         # 2. Automatic routing: privacy-first local default vs. optional cloud escalation
@@ -401,6 +403,7 @@ class ModelRouter:
                     tier="local",
                     routing_reason="privacy_restriction",
                     privacy_classification=privacy_classification,
+                    strategy=cls.strategy,
                 )
 
             cloud_cand = self._pick_cloud_provider(cloud_providers, needs_tools=cls.needs_tools)
@@ -417,6 +420,7 @@ class ModelRouter:
                     tier="cloud",
                     routing_reason="cloud_complexity_escalation",
                     privacy_classification=privacy_classification,
+                    strategy=cls.strategy,
                 )
 
         return RouteDecision(
@@ -430,4 +434,5 @@ class ModelRouter:
             tier="local",
             routing_reason="local_default",
             privacy_classification=privacy_classification,
+            strategy=cls.strategy,
         )

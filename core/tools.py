@@ -43,6 +43,7 @@ class ToolRegistry:
     def __init__(self, policy: Optional[AuthorizationPolicy] = None):
         self._tools: Dict[str, ToolSpec] = {}
         self.policy: AuthorizationPolicy = policy or AuthorizationPolicy()
+        self._ollama_schemas_cache: Optional[List[Dict[str, Any]]] = None
 
     def register(
         self,
@@ -73,6 +74,7 @@ class ToolRegistry:
             policy_metadata=dict(policy_metadata or {}),
             plugin_name=plugin_name,
         )
+        self._ollama_schemas_cache = None
         logger.debug(f"Registered tool: {name}")
 
     def get_tool(self, name: str) -> Optional[ToolSpec]:
@@ -95,17 +97,19 @@ class ToolRegistry:
         return arguments if isinstance(arguments, dict) else {}
 
     def get_ollama_schemas(self) -> List[Dict[str, Any]]:
-        return [
-            {
-                "type": "function",
-                "function": {
-                    "name": spec.name,
-                    "description": spec.description,
-                    "parameters": spec.parameters,
-                },
-            }
-            for spec in self._tools.values()
-        ]
+        if self._ollama_schemas_cache is None:
+            self._ollama_schemas_cache = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": spec.name,
+                        "description": spec.description,
+                        "parameters": spec.parameters,
+                    },
+                }
+                for spec in self._tools.values()
+            ]
+        return list(self._ollama_schemas_cache)
 
     async def execute(self, name: str, arguments: Any) -> str:
         spec = self._tools.get(name)

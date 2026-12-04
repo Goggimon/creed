@@ -1,6 +1,9 @@
 # gui/components/jee_tab.py
 
 import re
+
+from components.chat_view import ChatView
+from components.input_bar import InputBar
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -21,8 +24,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from components.chat_view import ChatView
-from components.input_bar import InputBar
 
 try:
     from PySide6.QtSvgWidgets import QSvgWidget

@@ -2,6 +2,7 @@
 
 import json
 import webbrowser
+
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtWidgets import (
     QComboBox,

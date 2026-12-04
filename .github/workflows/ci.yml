@@ -18,16 +18,22 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install runtime and dev dependencies
+        run: |
+          python3 -m pip install --quiet -e ".[dev]"
+
       - name: Syntax & bytecode check
         run: |
-          python3 -m compileall -q core intelligence modules monitoring api config utils tests
+          python3 -m compileall -q core api intelligence modules monitoring config utils gui tests
+
+      - name: Ruff static lint check
+        run: |
+          python3 -m ruff check core api intelligence monitoring config utils gui tests
+
+      - name: Mypy static type check
+        run: |
+          python3 -m mypy core api intelligence monitoring config
 
       - name: Run unit, reliability & architecture conformance tests
         run: |
           python3 -m unittest discover -s tests -v
-
-      - name: Optional lint & type check (if dev tools installed)
-        run: |
-          python3 -m pip install --quiet ruff mypy || true
-          if command -v ruff >/dev/null 2>&1; then ruff check intelligence monitoring config utils tests; fi
-          if command -v mypy >/dev/null 2>&1; then mypy intelligence monitoring config; fi
